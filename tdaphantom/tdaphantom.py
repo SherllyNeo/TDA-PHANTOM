@@ -10,7 +10,6 @@ import os
 from tdaphantom.display.display import DisplayPersistenceDiagram, DisplaySignificancePersistenceDiagram
 
 
-
 class Phantom:
     """
     Persistence diagram container.
@@ -265,93 +264,13 @@ class Phantom:
                 f"plot must be 'diagram', 'barcode', or 'both', got {plot!r}."
             )
 
-        dims = sorted(self.dgms.keys())
-        colours = plt.cm.tab10.colors
-
-        n_cols = 2 if plot == "both" else 1
-        fig, axes = plt.subplots(
-            1, n_cols, figsize=(6 * n_cols, 5), squeeze=False)
-
-        all_finite = np.concatenate(
-            [dgm[np.isfinite(dgm[:, 1])] for dgm in self.dgms.values()
-             if len(dgm) > 0],
-            axis=0,
-        ) if any(len(d) > 0 for d in self.dgms.values()) else np.empty((0, 2))
-
-        lim = all_finite[:, 1].max() * 1.05 if len(all_finite) else 1.0
-
-        if plot in ("diagram", "both"):
-            ax = axes[0, 0]
-            ax.plot([0, lim], [0, lim], "k--", lw=0.8,
-                    alpha=0.4, label="diagonal")
-
-            for dim in dims:
-                dgm = self.dgms[dim]
-                if len(dgm) == 0:
-                    continue
-                births = dgm[:, 0]
-                deaths = dgm[:, 1].copy()
-
-                inf_mask = ~np.isfinite(deaths)
-                deaths[inf_mask] = lim
-                colour = colours[dim % len(colours)]
-                ax.scatter(
-                    births, deaths,
-                    s=10, alpha=0.8, color=colour,
-                    label=f"H_{dim} ({len(dgm)})",
-                    zorder=3,
-                )
-
-                if inf_mask.any():
-                    ax.scatter(
-                        births[inf_mask], deaths[inf_mask],
-                        s=30, marker="^", color=colour, zorder=4,
-                    )
-
-            ax.set_xlabel("birth")
-            ax.set_ylabel("death")
-            ax.set_title("Persistence diagram")
-            ax.set_aspect("equal")
-            ax.set_xlim(0, lim)
-            ax.set_ylim(0, lim)
-            ax.legend(fontsize=8)
-
-        if plot in ("barcode", "both"):
-            ax = axes[0, 1 if plot == "both" else 0]
-
-            rank = 0
-            tick_positions = []
-            tick_labels = []
-
-            for dim in dims:
-                dgm = self.dgms[dim]
-                if len(dgm) == 0:
-                    continue
-                colour = colours[dim % len(colours)]
-
-                pers = dgm[:, 1] - dgm[:, 0]
-                order = np.argsort(pers)[::-1]
-                dim_start = rank
-
-                for idx in order:
-                    birth = dgm[idx, 0]
-                    death = dgm[idx, 1] if np.isfinite(dgm[idx, 1]) else lim
-                    ax.hlines(rank, birth, death, colors=colour,
-                              linewidth=1.5, alpha=0.8)
-                    rank += 1
-
-                mid = (dim_start + rank - 1) / 2
-                tick_positions.append(mid)
-                tick_labels.append(f"H_{dim}")
-
-            ax.set_xlabel("filtration value epsilon")
-            ax.set_yticks(tick_positions)
-            ax.set_yticklabels(tick_labels)
-            ax.set_title("Barcode")
-            ax.invert_yaxis()
-
-        plt.tight_layout()
-        plt.show()
+        DisplayPersistenceDiagram(
+            point_cloud=self.pc,
+            is_distance_matrix=self.is_dist,
+            dgms=self.dgms,
+            plot=plot,
+            save_fpath=f"Persistence_diagram_H{self.k}.png",
+        ).main()
 
     def _get_options(self, method_name: str, methods: list, options: list) -> dict:
         aliases = {
@@ -465,7 +384,8 @@ class Phantom:
             results["bottleneck:subsample"] = test.results()
 
         if "bottleneck:subsample_kdtree" in methods:
-            opts = self._get_options("bottleneck:subsample_kdtree", methods, options)
+            opts = self._get_options(
+                "bottleneck:subsample_kdtree", methods, options)
             test = BNTest(
                 point_cloud=self.pc,
                 dgm=dgm_k,
@@ -550,98 +470,13 @@ class Phantom:
                 f"plot must be 'diagram', 'barcode', or 'both', got {plot!r}."
             )
 
-        available = list(results.keys())
-        if method == "all":
-            methods_to_plot = available
-        else:
-            if method not in available:
-                raise ValueError(
-                    f"method {method!r} not found in results. Available: {available}."
-                )
-            methods_to_plot = [method]
-
-        n_cols = 2 if plot == "both" else 1
-        n_rows = len(methods_to_plot)
-
-        fig, axes = plt.subplots(
-            n_rows, n_cols,
-            figsize=(6 * n_cols, 5 * n_rows),
-            squeeze=False,
-        )
-        fig.suptitle(f"H_{self.k} persistence results", fontsize=14)
-
-        for row, mname in enumerate(methods_to_plot):
-            res = results[mname]
-            results_array = res["results_array"]
-            thr = res.get("threshold", np.nan)
-
-            births = results_array[:, 0]
-            deaths = results_array[:, 1]
-            pers = deaths - births
-            sig = results_array[:, 4].astype(bool)
-            ax_idx = 0
-
-            if plot in ("diagram", "both"):
-                ax = axes[row, ax_idx]
-                finite_deaths = deaths[np.isfinite(deaths)]
-                lim = finite_deaths.max() * 1.05 if len(finite_deaths) else 1.0
-                xs = np.linspace(0, lim, 300)
-
-                ax.plot([0, lim], [0, lim], "k--", lw=0.8,
-                        alpha=0.4, label="diagonal")
-
-                if not np.isnan(thr):
-                    if np.isinf(thr):
-                        # inf threshold = everything is noise: shade the entire upper triangle
-                        ax.fill_between(xs, xs, lim,
-                                        color="steelblue", alpha=0.07, label="noise band (all)")
-                    elif "universal_null" in mname:
-                        # Threshold is a multiplicative ratio: death = (pi*)(birth)
-                        ax.plot(xs, thr * xs, color="steelblue", lw=1.2,
-                                linestyle="--", alpha=0.7, label=f"pi_min = {thr:.2f}")
-                        ax.fill_between(xs, xs, thr * xs,
-                                        color="steelblue", alpha=0.07, label="noise band")
-                    else:
-                        # Threshold is an additive offset: death = birth + 2c_n
-                        ax.plot(xs, xs + thr, color="steelblue", lw=1.2,
-                                linestyle="--", alpha=0.7, label=f"2c_n = {thr:.3f}")
-                        ax.fill_between(xs, xs, xs + thr,
-                                        color="steelblue", alpha=0.07, label="noise band")
-
-                ax.scatter(births[~sig], deaths[~sig], s=8,  alpha=0.4,
-                           color="steelblue", label="noise")
-                ax.scatter(births[sig],  deaths[sig],  s=9,  alpha=0.9,
-                           color="crimson", label=f"significant ({sig.sum()})", zorder=5)
-
-                ax.set_xlabel("birth")
-                ax.set_ylabel("death")
-                ax.set_title(
-                    f"{mname} — significance persistence diagram ({sig.sum()} significant)")
-                ax.set_aspect("equal")
-                ax.set_xlim(0, lim)
-                ax.set_ylim(0, lim)
-                ax.legend(fontsize=8)
-                ax_idx += 1
-
-            if plot in ("barcode", "both"):
-                ax = axes[row, ax_idx]
-                order = np.argsort(pers)[::-1]
-
-                for rank, idx in enumerate(order):
-                    color = "crimson" if sig[idx] else "steelblue"
-                    alpha_val = 0.9 if sig[idx] else 0.25
-                    lw = 3.5 if sig[idx] else 1.0
-                    ax.hlines(rank, births[idx], deaths[idx],
-                              colors=color, linewidth=lw, alpha=alpha_val)
-
-                ax.set_xlabel("filtration value epsilon")
-                ax.set_ylabel("bar rank")
-                ax.set_title(
-                    f"{mname} — significance barcode ({sig.sum()} significant)")
-                ax.invert_yaxis()
-
-        plt.tight_layout()
-        plt.show()
+        DisplaySignificancePersistenceDiagram(
+            results=results,
+            method=method,
+            plot=plot,
+            k=self.k,
+            # save_fpath=f"Hypothesis_test_results_H{self.k}.png", # TODO: RM < allow user to specify save path from method call?
+        ).main()
 
     def save(self, path: str) -> None:
         """
