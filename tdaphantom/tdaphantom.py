@@ -3,7 +3,6 @@ import warnings
 from tdaphantom.hypothesis_tests.universal_null_tests.universal_null_hypothesis_test import UNTest
 from tdaphantom.hypothesis_tests.bottleneck_distance_tests.bottleneck_distance_test import BNTest
 import matplotlib.pyplot as plt
-import gudhi
 from ripser import ripser
 import pickle
 import os
@@ -90,110 +89,6 @@ class Phantom:
         k: int = None,
     ) -> dict[int, np.ndarray]:
         """
-        Build a Vietoris-Rips complex and compute persistence diagrams for
-        every homological dimension 0 … max_dim.
-
-        max_dim defaults to k when provided, otherwise 1.  This lets
-        you write calculate_dgms_from_point_cloud(k=2) and have exactly
-        the diagrams needed for a subsequent hypothesis_test(k=2)
-
-        point_cloud or dist matrix : np.ndarray, optional
-            Overrides self.pc when provided.
-        is_distance_matrix : bool, optional
-            Overrides self.is_dist when provided.
-        max_dim : int, optional
-            Highest homological dimension to compute.
-            Defaults to k if given, otherwise 1.
-        max_eps : float, optional
-            Maximum edge length for the Rips filtration (default np.inf).
-        k : int, optional
-            Convenience alias: sets max_dim when max_dim is not
-            explicitly supplied.
-        """
-
-        if point_cloud is None:
-            point_cloud = self.pc
-        if is_distance_matrix is None:
-            is_distance_matrix = self.is_dist
-        if max_dim is None:
-            max_dim = k if k is not None else 1
-
-        # Default max_eps to the diameter of the data (matching ripser's
-        # behaviour).  np.inf is intentionally avoided: gudhi will enumerate
-        # every possible simplex up to max_dim+1, which is O(n^(max_dim+2))
-        # and will exhaust memory on any moderately sized point cloud.
-        if max_eps is None:
-            if is_distance_matrix:
-                max_eps = float(np.max(point_cloud))
-            else:
-                # Diameter via broadcasting; O(n²) memory — warn for large inputs.
-                if len(point_cloud) > 5000:
-                    warnings.warn(
-                        f"Computing the diameter of {len(point_cloud)} points "
-                        f"requires an O(n^2) distance matrix. Consider passing "
-                        f"max_eps explicitly to avoid this.",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                D = np.linalg.norm(
-                    point_cloud[:, None, :] - point_cloud[None, :, :], axis=-1
-                )
-                max_eps = float(D.max())
-
-        self.max_eps = max_eps
-
-        self.defaults["universal_null"]["max_threshold"] = self.max_eps
-        self.defaults["universal_null:median"]["max_threshold"] = self.max_eps
-        self.defaults["universal_null:mean"]["max_threshold"] = self.max_eps
-
-        if is_distance_matrix:
-            rc = gudhi.RipsComplex(
-                distance_matrix=point_cloud.tolist(),
-                max_edge_length=max_eps,
-                sparse=0.3,
-            )
-        else:
-            rc = gudhi.RipsComplex(
-                points=point_cloud.tolist(),
-                max_edge_length=max_eps,
-                sparse=0.3,
-            )
-
-        # create_simplex_tree needs max_dimension = max_dim + 1 to compute
-        # homology up to degree max_dim
-        st = rc.create_simplex_tree(max_dimension=max_dim + 1)
-        st.compute_persistence()
-
-        self.dgms = {}
-        for dim in range(max_dim + 1):
-            intervals = st.persistence_intervals_in_dimension(dim)
-            if len(intervals) == 0:
-                self.dgms[dim] = np.empty((0, 2))
-            else:
-                dgm = np.array(intervals, dtype=float)
-                # Remove degenerate bars (numerical artefacts)
-                self.dgms[dim] = dgm[dgm[:, 1] > dgm[:, 0]]
-
-        return self.dgms
-
-    def calculate_dgms_from_point_cloud_ripser(
-        self,
-        point_cloud: np.ndarray = None,
-        is_distance_matrix: bool = None,
-        max_dim: int = None,
-        max_eps: float = None,
-        k: int = None,
-    ) -> dict[int, np.ndarray]:
-        """
-        Ripser backend for computing persistence diagrams.  Equivalent
-        interface to calculate_dgms_from_point_cloud but uses ripser
-        instead of gudhi's RipsComplex.
-
-        Ripser is ignificantly faster than gudhi for Vietoris-Rips
-        persistence, especially at higher dimensions, because it exploits
-        the implicit representation of the Rips complex and uses
-        cohomology rather than homology internally.
-
         point_cloud : np.ndarray, optional
             Overrides self.pc when provided.
         is_distance_matrix : bool, optional
